@@ -24,7 +24,14 @@ class UnitPayModel
         }
     }
 
-    function createPayment($unitpayId, $account, $sum, $itemsCount)
+    /**
+     * @param int $unitpayId
+     * @param string $account
+     * @param int|float|string $sum
+     * @param int $itemsCount
+     * @return bool|mysqli_result
+     */
+    public function createPayment($unitpayId, $account, $sum, $itemsCount)
     {
         $query = '
             INSERT INTO
@@ -43,7 +50,12 @@ class UnitPayModel
         return $this->mysqli->query($query);
     }
 
-    function getPaymentByUnitpayId($unitpayId)
+    /**
+     * @param int $unitpayId
+     * @return object|stdClass
+     * @throws Exception
+     */
+    public function getPaymentByUnitpayId($unitpayId)
     {
         $query = '
                 SELECT * FROM
@@ -62,7 +74,11 @@ class UnitPayModel
         return $result->fetch_object();
     }
 
-    function confirmPaymentByUnitpayId($unitpayId)
+    /**
+     * @param int|string $unitpayId
+     * @return bool|mysqli_result
+     */
+    public function confirmPaymentByUnitpayId($unitpayId)
     {
         $query = '
                 UPDATE
@@ -77,7 +93,7 @@ class UnitPayModel
         return $this->mysqli->query($query);
     }
     
-    function getAccountByName($account)
+    public function getAccountByName($account)
     {
         $sql = "
             SELECT
@@ -98,9 +114,15 @@ class UnitPayModel
 
         return $result->fetch_object();
     }
-    
-    function donateForAccount($account, $count)
+
+    /**
+     * @param string $account
+     * @param int $count
+     * @return bool|mysqli_result
+     */
+    public function donateForAccount($account, $count)
     {
+
         $query = "
             UPDATE
                 ".Config::TABLE_ACCOUNT."
