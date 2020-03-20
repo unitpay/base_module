@@ -17,7 +17,7 @@ class UnitPayEvent
                 return true;
             }
             return 'Character not found';
-        }catch(Exception $e){
+        } catch(Exception $e) {
             return $e->getMessage();
         }
     }

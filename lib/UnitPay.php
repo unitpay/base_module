@@ -4,9 +4,16 @@ class UnitPay
 {
     private $event;
 
+    /** @var UnitPayModel */
+    private $unitPayModel;
+
+    /** @var array */
+    private $params;
+
     public function __construct(UnitPayEvent $event)
     {
         $this->event = $event;
+        $this->unitPayModel = UnitPayModel::getInstance();
     }
 
     public function getResult()
@@ -22,73 +29,74 @@ class UnitPay
         }
 
         $method = $request['method'];
-        $params = $request['params'];
-
-        if ($params['signature'] != $this->getSha256SignatureByMethodAndParams($method, $params, Config::SECRET_KEY))
-        {
+        $this->params = $request['params'];
+        if ($this->params['signature'] != $this->getSha256SignatureByMethodAndParams($method, $this->params, Config::SECRET_KEY)) {
             return $this->getResponseError('Incorrect digital signature');
         }
 
-        $unitPayModel = UnitPayModel::getInstance();
+        switch ($method) {
+            case 'check':
+                return $this->doCheck();
+            case 'pay':
+                return $this->doPay();
+            default:
+                return $this->getResponseError($method . ' is not supported');
+        }
+    }
 
-        if ($method == 'check')
-        {
-            if ($unitPayModel->getPaymentByUnitpayId($params['unitpayId']))
-            {
-                // Платеж уже существует
-                return $this->getResponseSuccess('Payment already exists');
-            }
-
-            $itemsCount = floor($params['sum'] / Config::ITEM_PRICE);
-
-            if ($itemsCount <= 0)
-            {
-                return $this->getResponseError('Суммы ' . $params['sum'] . ' руб. не достаточно для оплаты товара ' .
-                    'стоимостью ' . Config::ITEM_PRICE . ' руб.');
-            }
-
-            if (!$unitPayModel->createPayment(
-                $params['unitpayId'],
-                $params['account'],
-                $params['sum'],
-                $itemsCount
-            ))
-            {
-                return $this->getResponseError('Unable to create payment database');
-            }
-
-            $checkResult = $this->event->check($params);
-            if ($checkResult !== true)
-            {
-                return $this->getResponseError($checkResult);
-            }
-
-            return $this->getResponseSuccess('CHECK is successful');
+    private function doCheck()
+    {
+        if ($record = $this->unitPayModel->getPaymentByUnitpayId($this->params['unitpayId'])) {
+            return $this->createResponseForPayment($record);
         }
 
-        if ($method == 'pay')
-        {
-            $payment = $unitPayModel->getPaymentByUnitpayId(
-                $params['unitpayId']
-            );
+        $itemsCount = floor($this->params['sum'] / Config::ITEM_PRICE);
 
-            if ($payment && $payment->status == 1)
-            {
-                return $this->getResponseSuccess('Payment has already been paid');
-            }
-
-            if (!$unitPayModel->confirmPaymentByUnitpayId($params['unitpayId']))
-            {
-                return $this->getResponseError('Unable to confirm payment database');
-            }
-
-            $this->event
-                ->pay($params);
-
-            return $this->getResponseSuccess('PAY is successful');
+        if ($itemsCount <= 0) {
+            return $this->getResponseError('Суммы ' . $this->params['sum'] . ' руб. не достаточно для оплаты товара ' .
+                'стоимостью ' . Config::ITEM_PRICE . ' руб.');
         }
 
-	return $this->getResponseError($method.' not supported');
+        if ($this->params['test'] == '1' && !Config::ALLOW_TEST_PAYMENTS) {
+            return $this->getResponseSuccess('Test payment received successfully');
+        }
+
+        if (!$this->unitPayModel->createPayment(
+            $this->params['unitpayId'],
+            $this->params['account'],
+            $this->params['sum'],
+            $itemsCount
+        )) {
+            return $this->getResponseError('Unable to create payment database');
+        }
+
+        $checkResult = $this->event->check($this->params);
+        if ($checkResult !== true) {
+            return $this->getResponseError($checkResult);
+        }
+
+        return $this->createResponseForPayment($this->unitPayModel->getPaymentByUnitpayId($this->params['unitpayId']));
+    }
+
+    private function doPay()
+    {
+        $payment = $this->unitPayModel->getPaymentByUnitpayId($this->params['unitpayId']);
+
+        if ($payment && $payment->status == 1) {
+            return $this->getResponseSuccess('Payment has already been paid');
+        }
+
+        if ($this->params['test'] == '1' && !Config::ALLOW_TEST_PAYMENTS) {
+            return $this->getResponseSuccess('Test payment received successfully');
+        }
+
+        if (!$this->unitPayModel->confirmPaymentByUnitpayId($this->params['unitpayId'])) {
+            return $this->getResponseError('Unable to confirm payment database');
+        }
+
+        $this->event->pay($this->params);
+
+        return $this->getResponseSuccess('PAY is successful');
     }
 
     private function getResponseSuccess($message)
@@ -114,11 +122,23 @@ class UnitPay
         ));
     }
 
-    private function getMd5Sign($params, $secretKey)
+
+    private function createResponseForPayment($payment)
     {
-        ksort($params);
-        unset($params['sign']);
-        return md5(join(null, $params).$secretKey);
+        return json_encode(array(
+            "jsonrpc" => "2.0",
+            "result" => array(
+                'message'      => 'CHECK is successful',
+                'createdAt'    => $payment->dateCreate,
+                'completedAt'  => $payment->dateComplete,
+                'unitpayId'    => $payment->unitpayId,
+                'account'      => $payment->account,
+                'sum'          => $payment->sum,
+                'itemsCount'   => $payment->itemsCount,
+                'status'       => $payment->status ? 'complete' : 'incomplete'
+            ),
+            'id' => 1,
+        ));
     }
 
     /**
